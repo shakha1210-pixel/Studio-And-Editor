@@ -1,0 +1,14 @@
+{
+  "name": "my-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "My Studio - Book Studio & Calm Markdown Reader for Windows 10/11",
+  "scripts": {
+    "dev:ui": "npm --prefix frontend run dev",
+    "build:ui": "npm --prefix frontend run build",
+    "build:host": "dotnet build host/MyStudio.csproj -c Release",
+    "build": "npm run build:ui && npm run build:host",
+    "start": "npm run build:ui && dotnet run --project host/MyStudio.csproj -c Release",
+    "dev:app": "dotnet run --project host/MyStudio.csproj"
+  }
+}
