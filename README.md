@@ -11,6 +11,12 @@ interfeysdan iborat.
 - **Studio (muharrir)** — visual va Markdown rejimlari, yonma-yon jonli ko'rish (chap va o'ng
   panel birga sinxron aylanadi), avtosaqlash, versiyalar tarixi, tahririy izohlar,
   HTML / MD eksport, chop etish.
+- **Kod** — alohida VS Code uslubidagi bo'lim: fayl paneli, tablar, sintaksis ranglari, live
+  preview. HTML, CSS, JS, TS, JSX, JSON, Markdown, Python, C#, Java, C/C++, SQL, XML va SVG
+  fayllari. HTML sahifa uchun live preview CSS/JS fayllarini o'zi ulaydi, har o'zgarishda
+  yangilanadi; ekran kengligi (to'liq / planshet / telefon), xatolar paneli va "Brauzerda
+  ochish" bor. Fayllar alohida `%LOCALAPPDATA%\MyStudio\code-workspace` papkasida saqlanadi va
+  kitob kutubxonasiga aralashmaydi.
 - **Tezkor buyruqlar** — `Ctrl + Shift + P` buyruqlar paneli (barcha amallar bir joyda),
   `Ctrl + F` bob ichidan topish va almashtirish.
 - **Brend** — logo belgisi, ilova ikonkasi, ishga tushish ekrani (splash va boot ekrani).
@@ -21,10 +27,11 @@ interfeysdan iborat.
 
 | Tugma | Amal |
 | --- | --- |
-| `Ctrl + S` | Bobni darhol saqlash |
+| `Ctrl + S` | Bobni yoki kod faylini darhol saqlash |
 | `Ctrl + Shift + P` | Buyruqlar paneli |
 | `Ctrl + F` | Topish va almashtirish |
 | `Ctrl + E` | O'qish ↔ Studio |
+| `Ctrl + S` (Kod) | Faol kod faylini saqlash |
 | `Ctrl + B` / `Ctrl + I` | Qalin / kursiv |
 | `Ctrl + K` | Havola |
 | `Ctrl + 1 / 2 / 3` | Sarlavha darajasi |

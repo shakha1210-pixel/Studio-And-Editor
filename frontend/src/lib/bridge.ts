@@ -4,12 +4,15 @@ import type {
   BookSummary,
   ChapterSummary,
   ChapterSearchMatch,
+  CodeFileInfo,
   LibraryStatePayload,
   WallpaperItem,
   CustomFontInfo
 } from '../types/book';
 import { countWords } from './markdown';
 import { STARTER_CHAPTERS, STARTER_STATE } from './starterData';
+import { CODE_STARTER_FILES } from './codeStarter';
+import { validateCodeFileName } from './codeFiles';
 
 interface WebView2Host {
   postMessage(message: unknown): void;
@@ -42,6 +45,7 @@ type EventHandler = (data: unknown) => void;
 const STORAGE_KEY_STATE = 'mystudio_fallback_state_v1';
 const STORAGE_KEY_CHAPTERS = 'mystudio_fallback_chapters_v1';
 const STORAGE_KEY_SNAPSHOTS = 'mystudio_fallback_snapshots_v1';
+const STORAGE_KEY_CODE = 'mystudio_fallback_code_v1';
 
 class DesktopBridge {
   private pending = new Map<string, PendingCall>();
@@ -125,6 +129,25 @@ class DesktopBridge {
     const { state, chapters } = this.loadFallback();
     const p = (payload ?? {}) as Record<string, unknown>;
 
+    const loadCodeFiles = (): Record<string, string> => {
+      const raw = localStorage.getItem(STORAGE_KEY_CODE);
+      if (raw) {
+        try {
+          return JSON.parse(raw) as Record<string, string>;
+        } catch {
+          // Corrupted fallback data: start again from the starter workspace.
+        }
+      }
+      return structuredClone(CODE_STARTER_FILES);
+    };
+    const saveCodeFiles = (files: Record<string, string>): void => {
+      localStorage.setItem(STORAGE_KEY_CODE, JSON.stringify(files));
+    };
+    const codeInfos = (files: Record<string, string>): CodeFileInfo[] =>
+      Object.keys(files)
+        .sort((a, b) => a.localeCompare(b))
+        .map((name) => ({ name, size: files[name].length, updatedAt: new Date().toISOString() }));
+
     switch (action) {
       case 'window:startDrag':
       case 'window:minimize':
@@ -149,6 +172,66 @@ class DesktopBridge {
       case 'library:pickFolder':
       case 'library:importFiles':
         return null as T;
+      case 'code:listFiles': {
+        const files = loadCodeFiles();
+        saveCodeFiles(files);
+        return codeInfos(files) as T;
+      }
+      case 'code:readFile': {
+        const files = loadCodeFiles();
+        const name = String(p.name ?? '');
+        if (!(name in files)) throw new Error('Fayl topilmadi');
+        return { content: files[name] } as T;
+      }
+      case 'code:writeFile': {
+        const files = loadCodeFiles();
+        const name = String(p.name ?? '');
+        if (!(name in files)) throw new Error('Fayl topilmadi');
+        files[name] = String(p.content ?? '');
+        saveCodeFiles(files);
+        return { name, size: files[name].length, updatedAt: new Date().toISOString() } as T;
+      }
+      case 'code:createFile': {
+        const files = loadCodeFiles();
+        const name = String(p.name ?? '').trim();
+        const error = validateCodeFileName(name);
+        if (error) throw new Error(error);
+        if (name in files) throw new Error('Bunday fayl allaqachon mavjud');
+        files[name] = String(p.content ?? '');
+        saveCodeFiles(files);
+        return { name, size: files[name].length, updatedAt: new Date().toISOString() } as T;
+      }
+      case 'code:deleteFile': {
+        const files = loadCodeFiles();
+        delete files[String(p.name ?? '')];
+        saveCodeFiles(files);
+        return codeInfos(files) as T;
+      }
+      case 'code:renameFile': {
+        const files = loadCodeFiles();
+        const oldName = String(p.name ?? '');
+        const newName = String(p.newName ?? '').trim();
+        const error = validateCodeFileName(newName);
+        if (error) throw new Error(error);
+        if (!(oldName in files)) throw new Error('Fayl topilmadi');
+        if (newName in files && newName !== oldName) throw new Error('Bu nom band');
+        if (newName !== oldName) {
+          files[newName] = files[oldName];
+          delete files[oldName];
+          saveCodeFiles(files);
+        }
+        return codeInfos(files) as T;
+      }
+      case 'code:importFiles':
+        return null as T;
+      case 'code:openInBrowser': {
+        const blob = new Blob([String(p.htmlDocument ?? '')], { type: 'text/html' });
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank', 'noopener');
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+        return { opened: true } as T;
+      }
+
       case 'assets:syncBingWallpapers':
         return (state.wallpapers ?? []) as T;
       case 'assets:importWallpaper':
@@ -500,6 +583,38 @@ class DesktopBridge {
 
   public reorderChapters(bookId: string, orderedFiles: string[]): Promise<BookSummary> {
     return this.callHost('chapter:reorder', { bookId, orderedFiles });
+  }
+
+  public listCodeFiles(): Promise<CodeFileInfo[]> {
+    return this.callHost('code:listFiles');
+  }
+
+  public readCodeFile(name: string): Promise<{ content: string }> {
+    return this.callHost('code:readFile', { name });
+  }
+
+  public writeCodeFile(name: string, content: string): Promise<CodeFileInfo> {
+    return this.callHost('code:writeFile', { name, content });
+  }
+
+  public createCodeFile(name: string, content?: string): Promise<CodeFileInfo> {
+    return this.callHost('code:createFile', { name, content: content ?? '' });
+  }
+
+  public deleteCodeFile(name: string): Promise<CodeFileInfo[]> {
+    return this.callHost('code:deleteFile', { name });
+  }
+
+  public renameCodeFile(name: string, newName: string): Promise<CodeFileInfo[]> {
+    return this.callHost('code:renameFile', { name, newName });
+  }
+
+  public importCodeFiles(): Promise<CodeFileInfo[] | null> {
+    return this.callHost('code:importFiles');
+  }
+
+  public openCodeInBrowser(htmlDocument: string, title: string): Promise<{ opened: boolean }> {
+    return this.callHost('code:openInBrowser', { htmlDocument, title });
   }
 
   public exportMarkdown(bookId: string, suggestedName: string): Promise<{ saved: boolean; path?: string }> {

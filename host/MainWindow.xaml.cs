@@ -23,6 +23,7 @@ public partial class MainWindow : Window
 
     private readonly AssetService _assets;
     private readonly LibraryService _library;
+    private readonly CodeService _code;
     private BridgeService? _bridge;
     private bool _revealed;
     private bool _forceClose;
@@ -32,6 +33,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _assets = new AssetService();
+        _code = new CodeService();
         _library = new LibraryService(_assets);
         ApplySplashTheme(_library.GetSettings().Theme);
 
@@ -125,7 +127,7 @@ public partial class MainWindow : Window
                 _assets.AssetsRootPath,
                 CoreWebView2HostResourceAccessKind.Allow);
 
-            _bridge = new BridgeService(this, _library, _assets, PostJson);
+            _bridge = new BridgeService(this, _library, _assets, _code, PostJson);
 
             core.WebMessageReceived += async (_, args) =>
             {

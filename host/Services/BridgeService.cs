@@ -18,17 +18,20 @@ public sealed class BridgeService
     private readonly Window _window;
     private readonly LibraryService _library;
     private readonly AssetService _assets;
+    private readonly CodeService _code;
     private readonly Action<string> _postMessage;
 
     public BridgeService(
         Window window,
         LibraryService library,
         AssetService assets,
+        CodeService code,
         Action<string> postMessage)
     {
         _window = window;
         _library = library;
         _assets = assets;
+        _code = code;
         _postMessage = postMessage;
     }
 
@@ -328,6 +331,55 @@ public sealed class BridgeService
                     if (dialog.ShowDialog(_window) != true) return new { saved = false, path = (string?)null };
                     File.WriteAllText(dialog.FileName, htmlContent, new UTF8Encoding(false));
                     return new { saved = true, path = (string?)dialog.FileName };
+                });
+
+            case "code:listFiles":
+                return _code.ListFiles();
+
+            case "code:readFile":
+                return new { content = _code.ReadFile(GetString(payload, "name") ?? "") };
+
+            case "code:writeFile":
+                return _code.WriteFile(
+                    GetString(payload, "name") ?? "",
+                    GetString(payload, "content") ?? "");
+
+            case "code:createFile":
+                return _code.CreateFile(
+                    GetString(payload, "name") ?? "",
+                    GetString(payload, "content"));
+
+            case "code:deleteFile":
+                return _code.DeleteFile(GetString(payload, "name") ?? "");
+
+            case "code:renameFile":
+                return _code.RenameFile(
+                    GetString(payload, "name") ?? "",
+                    GetString(payload, "newName") ?? "");
+
+            case "code:importFiles":
+                return await _window.Dispatcher.InvokeAsync<object?>(() =>
+                {
+                    var dialog = new OpenFileDialog
+                    {
+                        Title = "Kod fayllarini tanlang",
+                        Filter = "Kod fayllari (*.html;*.css;*.js;*.ts;*.json;*.md;*.py;*.cs;*.sql;*.xml;*.svg)|*.html;*.htm;*.css;*.js;*.mjs;*.jsx;*.ts;*.tsx;*.json;*.md;*.markdown;*.txt;*.xml;*.svg;*.py;*.cs;*.java;*.c;*.cpp;*.h;*.sql|Barcha fayllar (*.*)|*.*",
+                        Multiselect = true
+                    };
+                    if (dialog.ShowDialog(_window) != true || dialog.FileNames.Length == 0)
+                    {
+                        return _code.ListFiles();
+                    }
+                    return _code.ImportFiles(dialog.FileNames);
+                });
+
+            case "code:openInBrowser":
+                return await _window.Dispatcher.InvokeAsync<object?>(() =>
+                {
+                    _code.OpenInBrowser(
+                        GetString(payload, "htmlDocument") ?? "",
+                        GetString(payload, "title") ?? "preview");
+                    return new { opened = true };
                 });
 
             case "assets:syncBingWallpapers":

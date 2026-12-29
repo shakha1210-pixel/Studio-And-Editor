@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Minimize2 } from 'lucide-react';
 import { BookModal } from './components/BookModal';
 import { BootScreen } from './components/BootScreen';
+import { CodeView } from './components/CodeView';
 import { LibraryView } from './components/LibraryView';
 import { ReaderView } from './components/ReaderView';
 import { SettingsModal } from './components/SettingsModal';
@@ -57,7 +58,7 @@ export function App() {
     });
 
     const offClose = bridge.onEvent('window:closeRequested', () => {
-      if (modeRef.current === 'studio') {
+      if (modeRef.current === 'studio' || modeRef.current === 'code') {
         window.dispatchEvent(new Event('studio:flush-and-close'));
       } else {
         void bridge.close(true);
@@ -371,7 +372,7 @@ export function App() {
         <TitleBar
           mode={mode}
           onModeChange={(next) => {
-            if (next !== 'library' && !activeBook) return;
+            if (next !== 'library' && next !== 'code' && !activeBook) return;
             setTargetChapter(null);
             setMode(next);
           }}
@@ -427,6 +428,8 @@ export function App() {
             }}
           />
         )}
+
+        {mode === 'code' && <CodeView theme={settings.theme} zenMode={zenMode} />}
 
         {mode === 'studio' && activeBook && (
           <StudioView

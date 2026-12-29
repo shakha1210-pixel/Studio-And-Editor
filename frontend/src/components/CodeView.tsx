@@ -1,0 +1,937 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Braces,
+  Check,
+  ExternalLink,
+  FileCode2,
+  FileJson,
+  FilePlus2,
+  FileText,
+  Hash,
+  Loader2,
+  Monitor,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Pencil,
+  Radio,
+  RefreshCw,
+  Save,
+  Smartphone,
+  Tablet,
+  Trash2,
+  Upload,
+  X
+} from 'lucide-react';
+import { bridge } from '../lib/bridge';
+import {
+  extOf,
+  formatBytes,
+  starterContentFor,
+  validateCodeFileName
+} from '../lib/codeFiles';
+import { detectLanguage, languageLabel } from '../lib/codeLangs';
+import { buildLivePreview, type LivePreviewResult } from '../lib/livePreview';
+import { useDialog } from '../lib/useDialog';
+import { CodeEditor, type CursorInfo } from './CodeEditor';
+import type { CodeFileInfo, ThemeMode } from '../types/book';
+
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+type DeviceWidth = 'desktop' | 'tablet' | 'mobile';
+type DialogState = { mode: 'new' | 'rename' | 'delete'; target?: string } | null;
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : 'Xatolik yuz berdi';
+}
+
+function FileIcon({ name, size = 15 }: { name: string; size?: number }) {
+  const ext = extOf(name);
+  if (['html', 'htm', 'xml', 'svg'].includes(ext)) return <FileCode2 size={size} className="f-ico f-html" />;
+  if (ext === 'css') return <Hash size={size} className="f-ico f-css" />;
+  if (['js', 'mjs', 'jsx', 'ts', 'tsx'].includes(ext)) return <Braces size={size} className="f-ico f-js" />;
+  if (ext === 'json') return <FileJson size={size} className="f-ico f-json" />;
+  if (ext === 'md' || ext === 'markdown') return <FileText size={size} className="f-ico f-md" />;
+  if (ext === 'py') return <FileCode2 size={size} className="f-ico f-py" />;
+  if (ext === 'sql') return <FileCode2 size={size} className="f-ico f-sql" />;
+  if (['cs', 'java', 'c', 'cpp', 'h'].includes(ext)) return <FileCode2 size={size} className="f-ico f-cs" />;
+  return <FileText size={size} className="f-ico" />;
+}
+
+interface CodeViewProps {
+  theme: ThemeMode;
+  zenMode: boolean;
+}
+
+export function CodeView({ theme, zenMode }: CodeViewProps) {
+  const [fileList, setFileList] = useState<CodeFileInfo[]>([]);
+  const [files, setFiles] = useState<Record<string, string>>({});
+  const [activeFile, setActiveFile] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<string[]>([]);
+  const [dirty, setDirty] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [filter, setFilter] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(true);
+  const [liveOn, setLiveOn] = useState(true);
+  const [wrap, setWrap] = useState(false);
+  const [cursor, setCursor] = useState<CursorInfo>({ line: 1, col: 1, selected: 0 });
+  const [preview, setPreview] = useState<LivePreviewResult | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [device, setDevice] = useState<DeviceWidth>('desktop');
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<DialogState>(null);
+  const [dialogValue, setDialogValue] = useState('');
+  const [dialogError, setDialogError] = useState<string | null>(null);
+
+  const filesRef = useRef<Record<string, string>>(files);
+  const activeNameRef = useRef<string | null>(activeFile);
+  const tabsRef = useRef<string[]>(tabs);
+  const dirtyRef = useRef<Set<string>>(dirty);
+  const themeRef = useRef<ThemeMode>(theme);
+  const saveTimersRef = useRef<Record<string, number>>({});
+  const noticeTimerRef = useRef<number | null>(null);
+  const previewFrameRef = useRef<HTMLIFrameElement>(null);
+
+  filesRef.current = files;
+  activeNameRef.current = activeFile;
+  tabsRef.current = tabs;
+  dirtyRef.current = dirty;
+  themeRef.current = theme;
+
+  const showNotice = useCallback((text: string) => {
+    setNotice(text);
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 2400);
+  }, []);
+
+  const saveFile = useCallback(
+    async (name: string): Promise<boolean> => {
+      const content = filesRef.current[name];
+      if (content === undefined) return true;
+      const timers = saveTimersRef.current;
+      if (timers[name]) {
+        window.clearTimeout(timers[name]);
+        delete timers[name];
+      }
+      setSaveState('saving');
+      try {
+        const info = await bridge.writeCodeFile(name, content);
+        setFileList((prev) => prev.map((f) => (f.name === name ? info : f)));
+        if (filesRef.current[name] === content) {
+          if (dirtyRef.current.has(name)) {
+            const nextDirty = new Set(dirtyRef.current);
+            nextDirty.delete(name);
+            dirtyRef.current = nextDirty;
+            setDirty((prev) => {
+              if (!prev.has(name)) return prev;
+              const next = new Set(prev);
+              next.delete(name);
+              return next;
+            });
+          }
+          setSaveState('saved');
+        }
+        return true;
+      } catch (err) {
+        setSaveState('error');
+        showNotice(`Saqlanmadi: ${errorMessage(err)}`);
+        return false;
+      }
+    },
+    [showNotice]
+  );
+
+  const handleSaveNow = useCallback(() => {
+    const name = activeNameRef.current;
+    if (name) void saveFile(name);
+  }, [saveFile]);
+
+  // Initial load: list workspace files and open index.html (or the first file).
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      try {
+        const list = await bridge.listCodeFiles();
+        if (!mounted) return;
+        setFileList(list);
+        const first =
+          list.find((f) => f.name.toLowerCase() === 'index.html') ??
+          list.find((f) => ['html', 'htm'].includes(extOf(f.name))) ??
+          list[0];
+        if (first) {
+          const res = await bridge.readCodeFile(first.name);
+          if (!mounted) return;
+          filesRef.current = { [first.name]: res.content };
+          setFiles({ [first.name]: res.content });
+          activeNameRef.current = first.name;
+          setActiveFile(first.name);
+          setTabs([first.name]);
+        }
+      } catch (err) {
+        if (mounted) setLoadError(errorMessage(err));
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Save pending edits when leaving the code section and clear timers.
+  useEffect(() => {
+    return () => {
+      for (const name of Array.from(dirtyRef.current)) {
+        const content = filesRef.current[name];
+        if (content !== undefined) void bridge.writeCodeFile(name, content);
+      }
+      for (const id of Object.values(saveTimersRef.current)) window.clearTimeout(id);
+      saveTimersRef.current = {};
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
+  // Window close: save unsaved files first, then close the desktop window.
+  useEffect(() => {
+    const onCloseRequested = () => {
+      void (async () => {
+        for (const name of Array.from(dirtyRef.current)) {
+          await saveFile(name);
+        }
+        await bridge.close(true);
+      })();
+    };
+    window.addEventListener('studio:flush-and-close', onCloseRequested);
+    return () => window.removeEventListener('studio:flush-and-close', onCloseRequested);
+  }, [saveFile]);
+
+  // Global Ctrl+S inside the code section.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        handleSaveNow();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleSaveNow]);
+
+  const runPreview = useCallback(() => {
+    const name = activeNameRef.current;
+    if (!name || filesRef.current[name] === undefined) {
+      setPreview(null);
+      return;
+    }
+    setPreview(buildLivePreview(filesRef.current, name, themeRef.current));
+    setPreviewError(null);
+  }, []);
+
+  const activeContent = activeFile !== null ? files[activeFile] : undefined;
+
+  // Refresh right away when the preview opens, the active file changes or the theme changes.
+  useEffect(() => {
+    if (!previewOpen) return;
+    runPreview();
+  }, [previewOpen, activeFile, theme, runPreview]);
+
+  // Live mode: refresh shortly after edits stop.
+  useEffect(() => {
+    if (!previewOpen || !liveOn || activeContent === undefined || !activeFile) return;
+    const id = window.setTimeout(runPreview, 420);
+    return () => window.clearTimeout(id);
+  }, [previewOpen, liveOn, activeContent, activeFile, runPreview]);
+
+  // Runtime errors from the sandboxed preview frame.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frame = previewFrameRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+      const data = event.data as { __studioPreviewError?: unknown } | null;
+      if (data && typeof data.__studioPreviewError === 'string') {
+        setPreviewError(data.__studioPreviewError.slice(0, 300));
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  const openFile = async (name: string) => {
+    activeNameRef.current = name;
+    setActiveFile(name);
+    setTabs((prev) => (prev.includes(name) ? prev : [...prev, name]));
+    if (filesRef.current[name] === undefined) {
+      try {
+        const res = await bridge.readCodeFile(name);
+        filesRef.current = { ...filesRef.current, [name]: res.content };
+        setFiles((prev) => ({ ...prev, [name]: res.content }));
+      } catch (err) {
+        showNotice(`Ochilmadi: ${errorMessage(err)}`);
+      }
+    }
+  };
+
+  const handleEditorChange = useCallback(
+    (next: string) => {
+      const name = activeNameRef.current;
+      if (!name) return;
+      filesRef.current = { ...filesRef.current, [name]: next };
+      setFiles((prev) => ({ ...prev, [name]: next }));
+      if (!dirtyRef.current.has(name)) {
+        const nextDirty = new Set(dirtyRef.current);
+        nextDirty.add(name);
+        dirtyRef.current = nextDirty;
+        setDirty(nextDirty);
+      }
+      setSaveState('idle');
+      const timers = saveTimersRef.current;
+      if (timers[name]) window.clearTimeout(timers[name]);
+      timers[name] = window.setTimeout(() => {
+        void saveFile(name);
+      }, 800);
+    },
+    [saveFile]
+  );
+
+  const closeTab = (name: string) => {
+    if (dirtyRef.current.has(name)) void saveFile(name);
+    const currentTabs = tabsRef.current;
+    const index = currentTabs.indexOf(name);
+    const remaining = currentTabs.filter((t) => t !== name);
+    tabsRef.current = remaining;
+    setTabs(remaining);
+    if (activeNameRef.current === name) {
+      const next = remaining[Math.min(index, remaining.length - 1)] ?? null;
+      activeNameRef.current = next;
+      setActiveFile(next);
+    }
+  };
+
+  const openDialog = (mode: 'new' | 'rename' | 'delete', target?: string) => {
+    setDialog({ mode, target });
+    setDialogValue(mode === 'rename' && target ? target : '');
+    setDialogError(null);
+  };
+
+  const closeDialog = () => setDialog(null);
+  const dialogRef = useDialog<HTMLDivElement>(Boolean(dialog), closeDialog);
+
+  const handleDialogSubmit = async () => {
+    if (!dialog) return;
+
+    if (dialog.mode === 'delete') {
+      if (!dialog.target) return;
+      try {
+        const list = await bridge.deleteCodeFile(dialog.target);
+        const target = dialog.target;
+        const timers = saveTimersRef.current;
+        if (timers[target]) {
+          window.clearTimeout(timers[target]);
+          delete timers[target];
+        }
+        setFileList(list);
+        const nextFiles = { ...filesRef.current };
+        delete nextFiles[target];
+        filesRef.current = nextFiles;
+        setFiles(nextFiles);
+        if (dirtyRef.current.has(target)) {
+          const nextDirty = new Set(dirtyRef.current);
+          nextDirty.delete(target);
+          dirtyRef.current = nextDirty;
+          setDirty(nextDirty);
+        }
+        const currentTabs = tabsRef.current;
+        const index = currentTabs.indexOf(target);
+        const remaining = currentTabs.filter((t) => t !== target);
+        tabsRef.current = remaining;
+        setTabs(remaining);
+        if (activeNameRef.current === target) {
+          const next = remaining[Math.min(index, remaining.length - 1)] ?? null;
+          activeNameRef.current = next;
+          setActiveFile(next);
+        }
+        closeDialog();
+        showNotice(`${target} o‘chirildi`);
+      } catch (err) {
+        setDialogError(errorMessage(err));
+      }
+      return;
+    }
+
+    const raw = dialogValue.trim();
+    const validation = validateCodeFileName(raw);
+    if (validation) {
+      setDialogError(validation);
+      return;
+    }
+
+    if (dialog.mode === 'new') {
+      if (fileList.some((f) => f.name.toLowerCase() === raw.toLowerCase())) {
+        setDialogError('Bunday fayl allaqachon mavjud.');
+        return;
+      }
+      try {
+        const content = starterContentFor(raw);
+        const info = await bridge.createCodeFile(raw, content);
+        setFileList((prev) => [...prev, info].sort((a, b) => a.name.localeCompare(b.name)));
+        filesRef.current = { ...filesRef.current, [raw]: content };
+        setFiles((prev) => ({ ...prev, [raw]: content }));
+        setTabs((prev) => (prev.includes(raw) ? prev : [...prev, raw]));
+        activeNameRef.current = raw;
+        setActiveFile(raw);
+        closeDialog();
+        showNotice(`${raw} yaratildi`);
+      } catch (err) {
+        setDialogError(errorMessage(err));
+      }
+      return;
+    }
+
+    if (dialog.mode === 'rename' && dialog.target) {
+      const oldName = dialog.target;
+      const newName = raw;
+      if (newName === oldName) {
+        closeDialog();
+        return;
+      }
+      if (fileList.some((f) => f.name.toLowerCase() === newName.toLowerCase())) {
+        setDialogError('Bu nom band. Boshqa nom tanlang.');
+        return;
+      }
+      try {
+        const timers = saveTimersRef.current;
+        if (timers[oldName]) {
+          window.clearTimeout(timers[oldName]);
+          delete timers[oldName];
+        }
+        const list = await bridge.renameCodeFile(oldName, newName);
+        const content = filesRef.current[oldName];
+        if (content !== undefined) {
+          await bridge.writeCodeFile(newName, content);
+        }
+        setFileList(list);
+        if (content !== undefined) {
+          const nextFiles = { ...filesRef.current, [newName]: content };
+          delete nextFiles[oldName];
+          filesRef.current = nextFiles;
+          setFiles(nextFiles);
+        }
+        if (dirtyRef.current.has(oldName)) {
+          const nextDirty = new Set(dirtyRef.current);
+          nextDirty.delete(oldName);
+          dirtyRef.current = nextDirty;
+          setDirty(nextDirty);
+        }
+        const nextTabs = tabsRef.current.map((t) => (t === oldName ? newName : t));
+        tabsRef.current = nextTabs;
+        setTabs(nextTabs);
+        if (activeNameRef.current === oldName) {
+          activeNameRef.current = newName;
+          setActiveFile(newName);
+        }
+        closeDialog();
+        showNotice(`${oldName} → ${newName}`);
+      } catch (err) {
+        setDialogError(errorMessage(err));
+      }
+    }
+  };
+
+  const handleImport = async () => {
+    try {
+      const list = await bridge.importCodeFiles();
+      if (list) {
+        setFileList(list);
+        showNotice('Fayllar ish maydoniga qo‘shildi');
+      }
+    } catch (err) {
+      showNotice(errorMessage(err));
+    }
+  };
+
+  const handleOpenInBrowser = async () => {
+    if (!preview || preview.kind !== 'frame') return;
+    try {
+      await bridge.openCodeInBrowser(preview.html, activeNameRef.current ?? 'preview');
+    } catch (err) {
+      showNotice(`Brauzerda ochilmadi: ${errorMessage(err)}`);
+    }
+  };
+
+  const language = activeFile ? detectLanguage(activeFile) : 'text';
+  const visibleFiles = fileList.filter((f) => f.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const dirtyActive = activeFile ? dirty.has(activeFile) : false;
+  const savedLabel = saveState === 'error'
+    ? 'Saqlash xatosi'
+    : dirtyActive
+      ? 'Saqlanmoqda...'
+      : saveState === 'saved'
+        ? 'Saqlandi'
+        : 'Tayyor';
+
+  return (
+    <div className={`code-shell ${zenMode ? 'code-zen' : ''}`}>
+      {sidebarOpen && (
+        <aside className="code-sidebar glass-sidebar" aria-label="Kod fayllari">
+          <div className="code-side-head">
+            <span className="code-side-title">Fayllar</span>
+            <span className="code-side-count">{fileList.length}</span>
+            <div className="code-side-actions">
+              {bridge.isDesktopHost && (
+                <button
+                  type="button"
+                  className="code-icon-btn"
+                  onClick={() => void handleImport()}
+                  title="Diskdan fayl qo'shish"
+                  aria-label="Diskdan fayl qo'shish"
+                >
+                  <Upload size={14} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="code-icon-btn"
+                onClick={() => openDialog('new')}
+                title="Yangi fayl"
+                aria-label="Yangi fayl"
+              >
+                <FilePlus2 size={15} />
+              </button>
+            </div>
+          </div>
+          <div className="code-side-search">
+            <input
+              type="text"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Fayl izlash..."
+              aria-label="Fayl izlash"
+              spellCheck={false}
+            />
+            {filter && (
+              <button type="button" className="code-icon-btn" onClick={() => setFilter('')} aria-label="Izlashni tozalash">
+                <X size={12} />
+              </button>
+            )}
+          </div>
+          <div className="code-file-list" role="list">
+            {visibleFiles.map((f) => {
+              const active = f.name === activeFile;
+              return (
+                <div key={f.name} role="listitem" className={`code-file-row ${active ? 'active' : ''}`}>
+                  <button
+                    type="button"
+                    className="code-file-open"
+                    onClick={() => void openFile(f.name)}
+                    title={f.name}
+                  >
+                    <FileIcon name={f.name} />
+                    <span className="code-file-name">{f.name}</span>
+                    {dirty.has(f.name) && <span className="code-dirty-dot" aria-label="Saqlanmagan" />}
+                  </button>
+                  <div className="code-file-acts">
+                    <button
+                      type="button"
+                      className="code-file-act"
+                      onClick={() => openDialog('rename', f.name)}
+                      title="Nomini o'zgartirish"
+                      aria-label={`${f.name} nomini o'zgartirish`}
+                    >
+                      <Pencil size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="code-file-act danger"
+                      onClick={() => openDialog('delete', f.name)}
+                      title="O'chirish"
+                      aria-label={`${f.name} faylini o'chirish`}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {fileList.length > 0 && visibleFiles.length === 0 && (
+              <p className="code-side-empty">«{filter}» bo‘yicha fayl topilmadi.</p>
+            )}
+            {fileList.length === 0 && !loading && (
+              <p className="code-side-empty">Hozircha fayl yo‘q. Yangi fayl yarating.</p>
+            )}
+          </div>
+          <div className="code-side-foot">
+            <span>HTML · CSS · JS · TS · JSON</span>
+            <span>MD · PY · C# · SQL</span>
+          </div>
+        </aside>
+      )}
+
+      <section className="code-main">
+        <div className="code-tabsbar">
+          <button
+            type="button"
+            className="code-action"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title={sidebarOpen ? 'Fayllar panelini yopish' : 'Fayllar panelini ochish'}
+            aria-label={sidebarOpen ? 'Fayllar panelini yopish' : 'Fayllar panelini ochish'}
+            aria-pressed={sidebarOpen}
+          >
+            {sidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+          </button>
+
+          <div className="code-tabs" role="tablist" aria-label="Ochiq fayllar">
+            {tabs.map((name) => {
+              const active = name === activeFile;
+              return (
+                <div key={name} className={`code-tab ${active ? 'active' : ''}`}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className="code-tab-main"
+                    onClick={() => void openFile(name)}
+                    title={name}
+                  >
+                    <FileIcon name={name} size={13} />
+                    <span className="code-tab-name">{name}</span>
+                    {dirty.has(name) && <span className="code-dirty-dot" aria-label="Saqlanmagan" />}
+                  </button>
+                  <button
+                    type="button"
+                    className="code-tab-close"
+                    onClick={() => closeTab(name)}
+                    title="Tabni yopish"
+                    aria-label={`${name} tabini yopish`}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="code-tab-actions">
+            <button
+              type="button"
+              className="code-action"
+              onClick={handleSaveNow}
+              disabled={!activeFile}
+              title="Saqlash (Ctrl+S)"
+              aria-label="Saqlash"
+            >
+              {dirtyActive ? <Save size={14} /> : <Check size={14} />}
+            </button>
+            <button
+              type="button"
+              className={`code-action code-live-btn ${liveOn && previewOpen ? 'active' : ''}`}
+              onClick={() => setLiveOn((v) => !v)}
+              aria-pressed={liveOn}
+              title={liveOn ? "Live yoqilgan: o'zgarishda yangilanadi" : "Live o'chirilgan: qo'lda yangilang"}
+            >
+              <Radio size={14} />
+              <span>Live</span>
+            </button>
+            <button
+              type="button"
+              className={`code-action ${previewOpen ? 'active' : ''}`}
+              onClick={() => setPreviewOpen((v) => !v)}
+              title={previewOpen ? "Preview panelini yopish" : "Preview panelini ochish"}
+              aria-label="Preview panelini almashtirish"
+              aria-pressed={previewOpen}
+            >
+              {previewOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+            </button>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="code-empty">
+            <div className="code-empty-card">
+              <Loader2 size={26} className="code-spin" />
+              <p>Ish maydoni ochilmoqda...</p>
+            </div>
+          </div>
+        ) : loadError ? (
+          <div className="code-empty">
+            <div className="code-empty-card">
+              <AlertTriangle size={26} />
+              <h2>Fayllar yuklanmadi</h2>
+              <p>{loadError}</p>
+            </div>
+          </div>
+        ) : activeFile ? (
+          <>
+            <div className={`code-body ${previewOpen ? 'preview-open' : ''}`}>
+              <div className="code-editor-pane">
+                {activeContent !== undefined ? (
+                  <CodeEditor
+                    key={activeFile}
+                    value={activeContent}
+                    languageId={language}
+                    wrap={wrap}
+                    onChange={handleEditorChange}
+                    onSave={handleSaveNow}
+                    onCursor={setCursor}
+                  />
+                ) : (
+                  <div className="code-loading">
+                    <Loader2 size={20} className="code-spin" />
+                    <span>Fayl ochilmoqda...</span>
+                  </div>
+                )}
+              </div>
+
+              {previewOpen && (
+                <section className="code-preview-pane" aria-label="Live preview">
+                  <div className="code-preview-bar">
+                    <span className={`code-live-dot ${preview && preview.kind === 'frame' && liveOn ? 'on' : ''}`} aria-hidden />
+                    <span className="code-preview-title" title={preview?.title ?? ''}>
+                      {preview?.title ?? 'Live preview'}
+                    </span>
+                    <div className="code-device-group" role="group" aria-label="Ekran kengligi">
+                      <button
+                        type="button"
+                        className={`code-icon-btn ${device === 'desktop' ? 'active' : ''}`}
+                        onClick={() => setDevice('desktop')}
+                        title="To'liq kenglik"
+                        aria-label="To'liq kenglik"
+                        aria-pressed={device === 'desktop'}
+                      >
+                        <Monitor size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`code-icon-btn ${device === 'tablet' ? 'active' : ''}`}
+                        onClick={() => setDevice('tablet')}
+                        title="Planshet (768px)"
+                        aria-label="Planshet kengligi"
+                        aria-pressed={device === 'tablet'}
+                      >
+                        <Tablet size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`code-icon-btn ${device === 'mobile' ? 'active' : ''}`}
+                        onClick={() => setDevice('mobile')}
+                        title="Telefon (390px)"
+                        aria-label="Telefon kengligi"
+                        aria-pressed={device === 'mobile'}
+                      >
+                        <Smartphone size={14} />
+                      </button>
+                    </div>
+                    <button type="button" className="code-icon-btn" onClick={runPreview} title="Yangilash" aria-label="Previewni yangilash">
+                      <RefreshCw size={14} />
+                    </button>
+                    {preview?.kind === 'frame' && (
+                      <button
+                        type="button"
+                        className="code-icon-btn"
+                        onClick={() => void handleOpenInBrowser()}
+                        title="Brauzerda ochish"
+                        aria-label="Brauzerda ochish"
+                      >
+                        <ExternalLink size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  {preview?.kind === 'message' ? (
+                    <div className="code-preview-message">
+                      <div>
+                        <p className="code-preview-message-title">{preview.title}</p>
+                        <p>{preview.note}</p>
+                      </div>
+                    </div>
+                  ) : preview?.kind === 'frame' ? (
+                    <div className={`code-preview-stage device-${device}`}>
+                      <iframe
+                        ref={previewFrameRef}
+                        className="code-preview-frame"
+                        title={`Live preview: ${preview.title}`}
+                        sandbox="allow-scripts allow-modals allow-forms allow-popups"
+                        srcDoc={preview.html}
+                      />
+                    </div>
+                  ) : (
+                    <div className="code-preview-message">
+                      <div>
+                        <p>Ko‘rish uchun fayl tanlang.</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {preview?.note && preview.kind === 'frame' && !previewError && (
+                    <div className="code-preview-note-bar">
+                      <span>{preview.note}</span>
+                    </div>
+                  )}
+                  {previewError && (
+                    <div className="code-preview-error" role="alert">
+                      <AlertTriangle size={13} />
+                      <span>{previewError}</span>
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+
+            <footer className="code-statusbar">
+              <div className="code-status-left">
+                <span>{languageLabel(language)}</span>
+                <span>Ln {cursor.line}, Col {cursor.col}</span>
+                {cursor.selected > 0 && <span>{cursor.selected} belgi tanlangan</span>}
+                <span>Spaces: 2</span>
+                <button
+                  type="button"
+                  className={`code-status-btn ${wrap ? 'active' : ''}`}
+                  onClick={() => setWrap((v) => !v)}
+                  title="Uzun qatorlarni ko'chirish"
+                  aria-pressed={wrap}
+                >
+                  Wrap: {wrap ? 'on' : 'off'}
+                </button>
+              </div>
+              <div className="code-status-right">
+                <span>{activeFile}</span>
+                {activeContent !== undefined && <span>{formatBytes(new Blob([activeContent]).size)}</span>}
+                <span className={`code-save-state ${saveState === 'error' ? 'error' : dirtyActive ? 'dirty' : ''}`}>{savedLabel}</span>
+              </div>
+            </footer>
+          </>
+        ) : (
+          <div className="code-empty">
+            <div className="code-empty-card">
+              <div className="code-empty-mark">
+                <FileCode2 size={34} />
+              </div>
+              <h2>Kod bo‘limi</h2>
+              <p>
+                VS Code uslubidagi muharrir. HTML, CSS, JavaScript, TypeScript, JSON, Markdown,
+                Python, C#, SQL va boshqa fayl turlarini yozing. HTML sahifa o‘ng tomondagi live
+                preview’da darhol ko‘rinadi.
+              </p>
+              <div className="code-empty-types">
+                <span>HTML</span><span>CSS</span><span>JS / TS</span><span>JSON</span>
+                <span>MD</span><span>PY</span><span>C#</span><span>SQL</span><span>XML</span>
+              </div>
+              <button type="button" className="btn-primary" onClick={() => openDialog('new')}>
+                <FilePlus2 size={15} /> Yangi fayl
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {dialog && (
+        <div
+          className="code-dialog-overlay"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeDialog();
+          }}
+        >
+          <section
+            ref={dialogRef}
+            className="code-dialog glass-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="code-dialog-title"
+            tabIndex={-1}
+          >
+            <header className="code-dialog-head">
+              <h2 id="code-dialog-title">
+                {dialog.mode === 'new'
+                  ? 'Yangi fayl'
+                  : dialog.mode === 'rename'
+                    ? 'Nomini o‘zgartirish'
+                    : 'Faylni o‘chirish'}
+              </h2>
+              <button type="button" className="icon-btn" onClick={closeDialog} aria-label="Yopish">
+                <X size={15} />
+              </button>
+            </header>
+
+            {dialog.mode === 'delete' ? (
+              <div className="code-dialog-body">
+                <p>
+                  <strong>{dialog.target}</strong> fayli ish maydonidan o‘chiriladi. Bu amalni ortga
+                  qaytarib bo‘lmaydi.
+                </p>
+                {dialogError && <p className="code-dialog-error">{dialogError}</p>}
+                <div className="code-dialog-actions">
+                  <button type="button" className="btn-soft btn-sm" onClick={closeDialog}>
+                    Bekor qilish
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm code-danger-btn"
+                    onClick={() => void handleDialogSubmit()}
+                    data-autofocus
+                  >
+                    <Trash2 size={14} /> O‘chirish
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                className="code-dialog-body"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleDialogSubmit();
+                }}
+              >
+                <label htmlFor="code-dialog-input">
+                  {dialog.mode === 'new' ? 'Fayl nomi va turi' : 'Yangi nom'}
+                </label>
+                <input
+                  id="code-dialog-input"
+                  type="text"
+                  value={dialogValue}
+                  onChange={(event) => {
+                    setDialogValue(event.target.value);
+                    setDialogError(null);
+                  }}
+                  placeholder="masalan: sahifa.html"
+                  spellCheck={false}
+                  autoComplete="off"
+                  data-autofocus
+                />
+                <p className="code-dialog-hint">
+                  Turlar: .html, .css, .js, .ts, .jsx, .tsx, .json, .md, .py, .cs, .sql, .xml, .svg, .txt
+                </p>
+                {dialogError && <p className="code-dialog-error" role="alert">{dialogError}</p>}
+                <div className="code-dialog-actions">
+                  <button type="button" className="btn-soft btn-sm" onClick={closeDialog}>
+                    Bekor qilish
+                  </button>
+                  <button type="submit" className="btn-primary btn-sm">
+                    {dialog.mode === 'new' ? (
+                      <>
+                        <FilePlus2 size={14} /> Yaratish
+                      </>
+                    ) : (
+                      <>
+                        <Pencil size={14} /> Saqlash
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+
+      {notice && (
+        <div className="studio-toast glass-panel" role="status">
+          {notice}
+        </div>
+      )}
+    </div>
+  );
+}

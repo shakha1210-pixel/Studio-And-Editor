@@ -4,7 +4,9 @@ export type FontFamilyChoice = 'serif' | 'sans' | 'mono';
 export type ColumnWidthChoice = 'narrow' | 'medium' | 'wide';
 export type BookStatus = 'draft' | 'reading' | 'published';
 export type CoverTheme = 'sage' | 'amber' | 'slate' | 'plum' | 'terracotta' | 'ocean';
-export type AppMode = 'library' | 'reader' | 'studio';
+export type AppMode = 'library' | 'reader' | 'studio' | 'code';
+
+export interface CodeFileInfo { name: string; size: number; updatedAt: string; }
 
 export interface WallpaperItem { id: string; title: string; source: 'bing' | 'custom' | 'preset' | string; url: string; copyright?: string | null; date?: string | null; }
 

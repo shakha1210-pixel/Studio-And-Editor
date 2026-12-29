@@ -269,6 +269,18 @@ public sealed class ChapterSnapshotInfo
     public string Preview { get; set; } = string.Empty;
 }
 
+public sealed class CodeFileInfo
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("size")]
+    public long Size { get; set; }
+
+    [JsonPropertyName("updatedAt")]
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
 public sealed class LibraryStatePayload
 {
     [JsonPropertyName("settings")]

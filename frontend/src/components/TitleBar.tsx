@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Code2,
   Feather,
   Library,
   Maximize2,
@@ -66,7 +67,7 @@ export function TitleBar({
           <BrandMark size={27} />
         </div>
         <span className="brand-name">My Studio</span>
-        {activeBook && mode !== 'library' && (
+        {activeBook && (mode === 'reader' || mode === 'studio') && (
           <span className="title-breadcrumb" title={activeBook.meta.title}>
             <span className="crumb-sep">/</span>
             {activeBook.meta.title}
@@ -102,6 +103,15 @@ export function TitleBar({
         >
           <Feather size={14} />
           <span>Studio</span>
+        </button>
+        <button
+          type="button"
+          className={`mode-pill ${mode === 'code' ? 'active' : ''}`}
+          onClick={() => onModeChange('code')}
+          title="Kod muharriri va live preview"
+        >
+          <Code2 size={14} />
+          <span>Kod</span>
         </button>
       </nav>
 
