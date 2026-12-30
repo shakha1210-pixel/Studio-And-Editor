@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import {
   defaultKeymap,
   history,
@@ -10,8 +10,9 @@ import {
   indentOnInput,
   syntaxHighlighting
 } from '@codemirror/language';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state';
 import {
+  Decoration,
   drawSelection,
   EditorView,
   highlightActiveLine,
@@ -22,12 +23,56 @@ import {
   placeholder
 } from '@codemirror/view';
 import { codeHighlightStyle, languageExtensionFor, type CodeLanguageId } from '../lib/codeLangs';
+import { findMatches } from '../lib/codeSearch';
 
 export interface CursorInfo {
   line: number;
   col: number;
   selected: number;
 }
+
+export interface CodeEditorHandle {
+  focus: () => void;
+  getSelectedText: () => string;
+  setSearch: (query: string, caseSensitive: boolean, index: number) => void;
+  clearSearch: () => void;
+  replaceMatch: (query: string, caseSensitive: boolean, index: number, replacement: string) => boolean;
+  replaceAll: (query: string, caseSensitive: boolean, replacement: string) => number;
+}
+
+interface SearchState {
+  query: string;
+  caseSensitive: boolean;
+  index: number;
+}
+
+const EMPTY_SEARCH: SearchState = { query: '', caseSensitive: false, index: 0 };
+const setSearchEffect = StateEffect.define<SearchState>();
+
+const searchField = StateField.define<SearchState>({
+  create: () => EMPTY_SEARCH,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setSearchEffect)) return effect.value;
+    }
+    return value;
+  }
+});
+
+const searchDecorations = EditorView.decorations.compute(['doc', searchField], (state) => {
+  const { query, caseSensitive, index } = state.field(searchField);
+  const matches = findMatches(state.doc.toString(), query, caseSensitive);
+  if (matches.length === 0) return Decoration.none;
+  const active = Math.min(Math.max(index, 0), matches.length - 1);
+  return Decoration.set(
+    matches.map((m, i) =>
+      Decoration.mark({ class: i === active ? 'cm-code-search-current' : 'cm-code-search-match' }).range(m.from, m.to)
+    ),
+    true
+  );
+});
+
+const searchExtension = [searchField, searchDecorations];
 
 interface CodeEditorProps {
   value: string;
@@ -42,7 +87,10 @@ interface CodeEditorProps {
  * CodeMirror 6 wrapper for the code section. The parent remounts it per file
  * (key={fileName}), so each open file starts with a clean editor instance.
  */
-export function CodeEditor({ value, languageId, wrap, onChange, onSave, onCursor }: CodeEditorProps) {
+export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
+  { value, languageId, wrap, onChange, onSave, onCursor },
+  ref
+) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const wrapCompartmentRef = useRef(new Compartment());
@@ -54,6 +102,63 @@ export function CodeEditor({ value, languageId, wrap, onChange, onSave, onCursor
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
   onCursorRef.current = onCursor;
+
+  useImperativeHandle(ref, () => ({
+    focus() {
+      viewRef.current?.focus();
+    },
+    getSelectedText() {
+      const view = viewRef.current;
+      if (!view) return '';
+      const { from, to } = view.state.selection.main;
+      return from === to ? '' : view.state.sliceDoc(from, to);
+    },
+    setSearch(query, caseSensitive, index) {
+      const view = viewRef.current;
+      if (!view) return;
+      const matches = findMatches(view.state.doc.toString(), query, caseSensitive);
+      const safeIndex = matches.length ? Math.min(Math.max(index, 0), matches.length - 1) : 0;
+      const match = matches[safeIndex];
+      view.dispatch({
+        effects: setSearchEffect.of({ query, caseSensitive, index: safeIndex }),
+        selection: match ? EditorSelection.single(match.from, match.to) : undefined,
+        scrollIntoView: Boolean(match)
+      });
+    },
+    clearSearch() {
+      viewRef.current?.dispatch({ effects: setSearchEffect.of(EMPTY_SEARCH) });
+    },
+    replaceMatch(query, caseSensitive, index, replacement) {
+      const view = viewRef.current;
+      if (!view) return false;
+      const matches = findMatches(view.state.doc.toString(), query, caseSensitive);
+      const match = matches[index];
+      if (!match) return false;
+      view.dispatch({ changes: { from: match.from, to: match.to, insert: replacement } });
+      const after = findMatches(view.state.doc.toString(), query, caseSensitive);
+      const nextIndex = after.length ? Math.min(index, after.length - 1) : 0;
+      const next = after[nextIndex];
+      view.dispatch({
+        effects: setSearchEffect.of({ query, caseSensitive, index: nextIndex }),
+        selection: next ? EditorSelection.single(next.from, next.to) : undefined,
+        scrollIntoView: Boolean(next)
+      });
+      view.focus();
+      return true;
+    },
+    replaceAll(query, caseSensitive, replacement) {
+      const view = viewRef.current;
+      if (!view) return 0;
+      const matches = findMatches(view.state.doc.toString(), query, caseSensitive);
+      if (matches.length === 0) return 0;
+      view.dispatch({
+        changes: matches.map((m) => ({ from: m.from, to: m.to, insert: replacement }))
+      });
+      view.dispatch({ effects: setSearchEffect.of({ query, caseSensitive, index: 0 }) });
+      view.focus();
+      return matches.length;
+    }
+  }), []);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -71,6 +176,7 @@ export function CodeEditor({ value, languageId, wrap, onChange, onSave, onCursor
         bracketMatching(),
         languageExtensionFor(languageId),
         syntaxHighlighting(codeHighlightStyle),
+        searchExtension,
         wrapCompartmentRef.current.of(initialWrapRef.current ? EditorView.lineWrapping : []),
         placeholder('Kod yozishni shu yerdan boshlang...'),
         keymap.of([
@@ -136,4 +242,4 @@ export function CodeEditor({ value, languageId, wrap, onChange, onSave, onCursor
   }, [wrap]);
 
   return <div ref={containerRef} className="code-cm" />;
-}
+});

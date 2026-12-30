@@ -32,6 +32,7 @@ interfeysdan iborat.
 | `Ctrl + F` | Topish va almashtirish |
 | `Ctrl + E` | O'qish ↔ Studio |
 | `Ctrl + S` (Kod) | Faol kod faylini saqlash |
+| `Ctrl + F` (Kod) | Faol kod faylidan topish va almashtirish (Esc — yopish) |
 | `Ctrl + B` / `Ctrl + I` | Qalin / kursiv |
 | `Ctrl + K` | Havola |
 | `Ctrl + 1 / 2 / 3` | Sarlavha darajasi |

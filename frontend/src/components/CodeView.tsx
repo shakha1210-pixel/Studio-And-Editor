@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Braces,
+  CaseSensitive,
   Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   ExternalLink,
   FileCode2,
   FileJson,
@@ -18,7 +22,10 @@ import {
   Pencil,
   Radio,
   RefreshCw,
+  Replace,
+  ReplaceAll,
   Save,
+  Search,
   Smartphone,
   Tablet,
   Trash2,
@@ -33,9 +40,10 @@ import {
   validateCodeFileName
 } from '../lib/codeFiles';
 import { detectLanguage, languageLabel } from '../lib/codeLangs';
+import { findMatches } from '../lib/codeSearch';
 import { buildLivePreview, type LivePreviewResult } from '../lib/livePreview';
 import { useDialog } from '../lib/useDialog';
-import { CodeEditor, type CursorInfo } from './CodeEditor';
+import { CodeEditor, type CodeEditorHandle, type CursorInfo } from './CodeEditor';
 import type { CodeFileInfo, ThemeMode } from '../types/book';
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
@@ -86,6 +94,12 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
   const [dialog, setDialog] = useState<DialogState>(null);
   const [dialogValue, setDialogValue] = useState('');
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [replacement, setReplacement] = useState('');
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [matchIndex, setMatchIndex] = useState(0);
 
   const filesRef = useRef<Record<string, string>>(files);
   const activeNameRef = useRef<string | null>(activeFile);
@@ -95,6 +109,8 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
   const saveTimersRef = useRef<Record<string, number>>({});
   const noticeTimerRef = useRef<number | null>(null);
   const previewFrameRef = useRef<HTMLIFrameElement>(null);
+  const editorRef = useRef<CodeEditorHandle>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
 
   filesRef.current = files;
   activeNameRef.current = activeFile;
@@ -209,17 +225,38 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
     return () => window.removeEventListener('studio:flush-and-close', onCloseRequested);
   }, [saveFile]);
 
-  // Global Ctrl+S inside the code section.
+  const openFind = useCallback(() => {
+    const selected = editorRef.current?.getSelectedText() ?? '';
+    if (selected && !selected.includes('\n')) {
+      setQuery(selected);
+      setMatchIndex(0);
+    }
+    setFindOpen(true);
+  }, []);
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    setReplaceOpen(false);
+    editorRef.current?.clearSearch();
+    editorRef.current?.focus();
+  }, []);
+
+  // Global Ctrl+S and Ctrl+F inside the code section.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 's') {
         event.preventDefault();
         handleSaveNow();
+      } else if (key === 'f') {
+        event.preventDefault();
+        openFind();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleSaveNow]);
+  }, [handleSaveNow, openFind]);
 
   const runPreview = useCallback(() => {
     const name = activeNameRef.current;
@@ -232,6 +269,51 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
   }, []);
 
   const activeContent = activeFile !== null ? files[activeFile] : undefined;
+
+  // In-file search and replace (Ctrl+F). The editor only renders highlights;
+  // all query state lives here so it survives tab switches.
+  const matches = useMemo(
+    () => (query && activeContent !== undefined ? findMatches(activeContent, query, caseSensitive) : []),
+    [activeContent, query, caseSensitive]
+  );
+  const matchCount = matches.length;
+  const safeIndex = matchCount ? Math.min(matchIndex, matchCount - 1) : 0;
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (!findOpen || !query) {
+      editor.clearSearch();
+      return;
+    }
+    editor.setSearch(query, caseSensitive, safeIndex);
+  }, [findOpen, query, caseSensitive, safeIndex, activeFile]);
+
+  useEffect(() => {
+    if (!findOpen) return;
+    const input = findInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [findOpen]);
+
+  const stepMatch = (delta: number) => {
+    if (matchCount === 0) return;
+    setMatchIndex((prev) => (Math.min(prev, matchCount - 1) + delta + matchCount) % matchCount);
+  };
+
+  const handleReplaceCurrent = () => {
+    if (!query || matchCount === 0) return;
+    editorRef.current?.replaceMatch(query, caseSensitive, safeIndex, replacement);
+  };
+
+  const handleReplaceAll = () => {
+    if (!query || matchCount === 0) return;
+    const total = editorRef.current?.replaceAll(query, caseSensitive, replacement) ?? 0;
+    setMatchIndex(0);
+    if (total > 0) showNotice(`${total} ta almashtirildi`);
+  };
 
   // Refresh right away when the preview opens, the active file changes or the theme changes.
   useEffect(() => {
@@ -617,6 +699,17 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
           <div className="code-tab-actions">
             <button
               type="button"
+              className={`code-action ${findOpen ? 'active' : ''}`}
+              onClick={() => (findOpen ? closeFind() : openFind())}
+              disabled={!activeFile}
+              title="Topish va almashtirish (Ctrl+F)"
+              aria-label="Topish va almashtirish"
+              aria-pressed={findOpen}
+            >
+              <Search size={14} />
+            </button>
+            <button
+              type="button"
               className="code-action"
               onClick={handleSaveNow}
               disabled={!activeFile}
@@ -670,6 +763,7 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
                 {activeContent !== undefined ? (
                   <CodeEditor
                     key={activeFile}
+                    ref={editorRef}
                     value={activeContent}
                     languageId={language}
                     wrap={wrap}
@@ -681,6 +775,138 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
                   <div className="code-loading">
                     <Loader2 size={20} className="code-spin" />
                     <span>Fayl ochilmoqda...</span>
+                  </div>
+                )}
+
+                {findOpen && (
+                  <div className="code-find" role="search" aria-label="Kod ichidan topish">
+                    <div className="code-find-row">
+                      <button
+                        type="button"
+                        className="code-icon-btn code-find-toggle"
+                        onClick={() => setReplaceOpen((v) => !v)}
+                        title={replaceOpen ? 'Almashtirish qatorini yashirish' : 'Almashtirish qatorini ko‘rsatish'}
+                        aria-label="Almashtirish qatorini almashtirish"
+                        aria-pressed={replaceOpen}
+                      >
+                        {replaceOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </button>
+                      <div className="code-find-field">
+                        <Search size={13} className="code-find-ico" />
+                        <input
+                          ref={findInputRef}
+                          type="text"
+                          value={query}
+                          onChange={(e) => {
+                            setQuery(e.target.value);
+                            setMatchIndex(0);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              stepMatch(e.shiftKey ? -1 : 1);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              closeFind();
+                            }
+                          }}
+                          placeholder="Topish"
+                          aria-label="Topish"
+                          spellCheck={false}
+                        />
+                      </div>
+                      <span className={`code-find-count ${query && matchCount === 0 ? 'none' : ''}`}>
+                        {query ? `${matchCount ? safeIndex + 1 : 0}/${matchCount}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        className="code-icon-btn"
+                        onClick={() => stepMatch(-1)}
+                        disabled={matchCount === 0}
+                        title="Oldingi topilma (Shift+Enter)"
+                        aria-label="Oldingi topilma"
+                      >
+                        <ChevronUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="code-icon-btn"
+                        onClick={() => stepMatch(1)}
+                        disabled={matchCount === 0}
+                        title="Keyingi topilma (Enter)"
+                        aria-label="Keyingi topilma"
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`code-icon-btn code-find-case ${caseSensitive ? 'active' : ''}`}
+                        onClick={() => {
+                          setCaseSensitive((v) => !v);
+                          setMatchIndex(0);
+                        }}
+                        title="Katta-kichik harfni farqlash"
+                        aria-label="Katta-kichik harfni farqlash"
+                        aria-pressed={caseSensitive}
+                      >
+                        <CaseSensitive size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="code-icon-btn"
+                        onClick={closeFind}
+                        title="Yopish (Esc)"
+                        aria-label="Topishni yopish"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                    {replaceOpen && (
+                      <div className="code-find-row">
+                        <span className="code-find-spacer" aria-hidden />
+                        <div className="code-find-field">
+                          <Replace size={13} className="code-find-ico" />
+                          <input
+                            type="text"
+                            value={replacement}
+                            onChange={(e) => setReplacement(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleReplaceCurrent();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                closeFind();
+                              }
+                            }}
+                            placeholder="Almashtirish"
+                            aria-label="Almashtirish matni"
+                            spellCheck={false}
+                          />
+                        </div>
+                        <span className="code-find-count" />
+                        <button
+                          type="button"
+                          className="code-icon-btn"
+                          onClick={handleReplaceCurrent}
+                          disabled={matchCount === 0}
+                          title="Joriy topilmani almashtirish (Enter)"
+                          aria-label="Joriy topilmani almashtirish"
+                        >
+                          <Replace size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="code-icon-btn"
+                          onClick={handleReplaceAll}
+                          disabled={matchCount === 0}
+                          title="Hammasini almashtirish"
+                          aria-label="Hammasini almashtirish"
+                        >
+                          <ReplaceAll size={14} />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
