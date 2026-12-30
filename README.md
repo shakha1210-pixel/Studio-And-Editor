@@ -6,7 +6,7 @@ interfeysdan iborat.
 
 ## Imkoniyatlar
 
-- **Kutubxona** — kitoblar, qidiruv, holat filtrlari, 6 xil rangli CSS 3D muqovalar (hover'da ochiladi), o'qish jarayoni.
+- **Kutubxona** — kitoblar, qidiruv, holat filtrlari, muqova tanlash, o'qish jarayoni.
 - **O'qish (Reader)** — mundarija, xatcho'plar, tahririy izohlar, shrift va sahifa sozlamalari.
 - **Studio (muharrir)** — visual va Markdown rejimlari, yonma-yon jonli ko'rish (chap va o'ng
   panel birga sinxron aylanadi), avtosaqlash, versiyalar tarixi, tahririy izohlar,

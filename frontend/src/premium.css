@@ -738,89 +738,6 @@
   -webkit-backdrop-filter: blur(10px);
 }
 
-/* ---------- CSS 3D book covers ---------- */
-
-.book-card {
-  overflow: visible;
-}
-.book-stage {
-  position: relative;
-  perspective: 1300px;
-  perspective-origin: 50% 35%;
-}
-.book-3d {
-  position: relative;
-  transform-style: preserve-3d;
-  transform: rotateY(-7deg) rotateX(1.5deg);
-  transition: transform 640ms var(--ease-calm);
-  will-change: transform;
-}
-.book-pages {
-  --paper-1: #f1eadb;
-  --paper-2: #e3d8c1;
-  --paper-edge-1: #dbcfb6;
-  --paper-edge-2: #e8dfcb;
-  --paper-edge-3: #d5c7ab;
-  --paper-edge-4: #e2d8c3;
-  --paper-edge-5: #cdbe9f;
-  --paper-shade: rgba(123, 98, 60, 0.18);
-  position: absolute;
-  left: 6px;
-  top: 3px;
-  right: 6px;
-  bottom: 5px;
-  z-index: 0;
-  border-radius: 2px 7px 7px 2px;
-  background: linear-gradient(90deg, rgba(0, 0, 0, 0.1), transparent 12%),
-    repeating-linear-gradient(180deg, var(--paper-1) 0 3px, var(--paper-2) 3px 4px);
-  box-shadow: 1px 1px 0 var(--paper-edge-1), 2px 2px 0 var(--paper-edge-2),
-    3px 3px 0 var(--paper-edge-3), 4px 4px 0 var(--paper-edge-4),
-    5px 5px 0 var(--paper-edge-5), inset 0 0 14px var(--paper-shade);
-  transform: translateZ(-12px);
-  transition: transform 640ms var(--ease-calm);
-  pointer-events: none;
-}
-.book-stage .book-cover {
-  position: relative;
-  z-index: 1;
-  border-radius: 19px 19px 0 0;
-  transform-origin: left center;
-  transform: rotateY(0deg);
-  backface-visibility: hidden;
-  transition: transform 640ms var(--ease-calm), box-shadow 640ms var(--ease-calm);
-  box-shadow: 0 10px 26px -16px rgba(15, 20, 17, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
-.book-card:hover .book-3d {
-  transform: rotateY(-2deg) rotateX(0deg);
-}
-.book-card:hover .book-cover {
-  transform: rotateY(-20deg);
-  box-shadow: 14px 18px 40px -18px rgba(12, 16, 14, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-.book-card:hover .book-pages {
-  transform: translateZ(-10px) translateX(2px);
-}
-:root[data-theme='dark'] .book-pages {
-  --paper-1: #4b453b;
-  --paper-2: #3b352d;
-  --paper-edge-1: #322d26;
-  --paper-edge-2: #3f3931;
-  --paper-edge-3: #2b2620;
-  --paper-edge-4: #38322b;
-  --paper-edge-5: #25211c;
-  --paper-shade: rgba(0, 0, 0, 0.38);
-}
-:root[data-theme='sepia'] .book-pages {
-  --paper-1: #eee1c4;
-  --paper-2: #dfd0ae;
-  --paper-edge-1: #d4c4a1;
-  --paper-edge-2: #e3d6b8;
-  --paper-edge-3: #ccbb97;
-  --paper-edge-4: #dccdae;
-  --paper-edge-5: #c3b089;
-  --paper-shade: rgba(120, 90, 45, 0.2);
-}
-
 .progress-fill {
   position: relative;
   overflow: hidden;
@@ -2271,13 +2188,5 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  }
-  .book-3d,
-  .book-stage .book-cover,
-  .book-pages,
-  .book-card:hover .book-3d,
-  .book-card:hover .book-cover,
-  .book-card:hover .book-pages {
-    transform: none !important;
   }
 }

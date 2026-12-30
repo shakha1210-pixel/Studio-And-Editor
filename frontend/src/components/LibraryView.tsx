@@ -179,34 +179,29 @@ export function LibraryView({
                 className="book-card glass-card"
                 style={{ animationDelay: `${Math.min(cardIndex, 9) * 55}ms` }}
               >
-                <div className="book-stage">
-                  <div className="book-3d">
-                    <div className="book-pages" aria-hidden="true" />
-                    <div
-                      className={`book-cover cover-${book.meta.coverTheme || 'sage'}`}
-                      onClick={() => onOpenReader(book.meta.id)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') onOpenReader(book.meta.id);
-                      }}
-                    >
-                      <div className="book-spine" />
-                      <div className="cover-top">
-                        <span className="status-badge">
-                          {STATUS_LABELS[book.meta.status] ?? 'Qoralama'}
-                        </span>
-                        <span className="cover-words">{book.chapters.length} bob</span>
-                      </div>
-                      <div className="cover-center">
-                        <h3>{book.meta.title}</h3>
-                        {book.meta.subtitle && <p>{book.meta.subtitle}</p>}
-                      </div>
-                      <div className="cover-bottom">
-                        <span>{book.meta.author || 'Muallif'}</span>
-                        <span>~{readMinutes} daq</span>
-                      </div>
-                    </div>
+                <div
+                  className={`book-cover cover-${book.meta.coverTheme || 'sage'}`}
+                  onClick={() => onOpenReader(book.meta.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') onOpenReader(book.meta.id);
+                  }}
+                >
+                  <div className="book-spine" />
+                  <div className="cover-top">
+                    <span className="status-badge">
+                      {STATUS_LABELS[book.meta.status] ?? 'Qoralama'}
+                    </span>
+                    <span className="cover-words">{book.chapters.length} bob</span>
+                  </div>
+                  <div className="cover-center">
+                    <h3>{book.meta.title}</h3>
+                    {book.meta.subtitle && <p>{book.meta.subtitle}</p>}
+                  </div>
+                  <div className="cover-bottom">
+                    <span>{book.meta.author || 'Muallif'}</span>
+                    <span>~{readMinutes} daq</span>
                   </div>
                 </div>
 
