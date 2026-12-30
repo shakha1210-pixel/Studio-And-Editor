@@ -12,7 +12,7 @@ import type {
 import { countWords } from './markdown';
 import { STARTER_CHAPTERS, STARTER_STATE } from './starterData';
 import { CODE_STARTER_FILES } from './codeStarter';
-import { validateCodeFileName } from './codeFiles';
+import { validateCodeFileName, validateFolderName } from './codeFiles';
 
 interface WebView2Host {
   postMessage(message: unknown): void;
@@ -46,6 +46,7 @@ const STORAGE_KEY_STATE = 'mystudio_fallback_state_v1';
 const STORAGE_KEY_CHAPTERS = 'mystudio_fallback_chapters_v1';
 const STORAGE_KEY_SNAPSHOTS = 'mystudio_fallback_snapshots_v1';
 const STORAGE_KEY_CODE = 'mystudio_fallback_code_v1';
+const STORAGE_KEY_CODE_FOLDERS = 'mystudio_fallback_code_folders_v1';
 
 class DesktopBridge {
   private pending = new Map<string, PendingCall>();
@@ -147,6 +148,29 @@ class DesktopBridge {
       Object.keys(files)
         .sort((a, b) => a.localeCompare(b))
         .map((name) => ({ name, size: files[name].length, updatedAt: new Date().toISOString() }));
+    const loadCodeFolders = (files: Record<string, string>): string[] => {
+      let stored: string[] = [];
+      const raw = localStorage.getItem(STORAGE_KEY_CODE_FOLDERS);
+      if (raw) {
+        try {
+          stored = JSON.parse(raw) as string[];
+        } catch {
+          stored = [];
+        }
+      }
+      const set = new Set<string>(stored);
+      for (const name of Object.keys(files)) {
+        let slash = name.indexOf('/');
+        while (slash > 0) {
+          set.add(name.slice(0, slash));
+          slash = name.indexOf('/', slash + 1);
+        }
+      }
+      return Array.from(set).sort((a, b) => a.localeCompare(b));
+    };
+    const saveCodeFolders = (folders: string[]): void => {
+      localStorage.setItem(STORAGE_KEY_CODE_FOLDERS, JSON.stringify(folders));
+    };
 
     switch (action) {
       case 'window:startDrag':
@@ -220,6 +244,33 @@ class DesktopBridge {
           delete files[oldName];
           saveCodeFiles(files);
         }
+        return codeInfos(files) as T;
+      }
+      case 'code:listFolders': {
+        return loadCodeFolders(loadCodeFiles()) as T;
+      }
+      case 'code:createFolder': {
+        const files = loadCodeFiles();
+        const folder = String(p.folder ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+        const error = validateFolderName(folder);
+        if (error) throw new Error(error);
+        const folders = loadCodeFolders(files);
+        if (folders.some((f) => f.toLowerCase() === folder.toLowerCase())) {
+          throw new Error('Bunday papka allaqachon mavjud');
+        }
+        saveCodeFolders([...folders, folder]);
+        return loadCodeFolders(files) as T;
+      }
+      case 'code:deleteFolder': {
+        const files = loadCodeFiles();
+        const folder = String(p.folder ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+        if (!folder) throw new Error('Papka nomi bo\u2018sh');
+        const prefix = folder + '/';
+        for (const key of Object.keys(files)) {
+          if (key.startsWith(prefix)) delete files[key];
+        }
+        saveCodeFiles(files);
+        saveCodeFolders(loadCodeFolders(files).filter((f) => f !== folder && !f.startsWith(prefix)));
         return codeInfos(files) as T;
       }
       case 'code:importFiles':
@@ -607,6 +658,18 @@ class DesktopBridge {
 
   public renameCodeFile(name: string, newName: string): Promise<CodeFileInfo[]> {
     return this.callHost('code:renameFile', { name, newName });
+  }
+
+  public listCodeFolders(): Promise<string[]> {
+    return this.callHost('code:listFolders');
+  }
+
+  public createCodeFolder(folder: string): Promise<string[]> {
+    return this.callHost('code:createFolder', { folder });
+  }
+
+  public deleteCodeFolder(folder: string): Promise<CodeFileInfo[]> {
+    return this.callHost('code:deleteFolder', { folder });
   }
 
   public importCodeFiles(): Promise<CodeFileInfo[] | null> {

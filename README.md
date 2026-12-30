@@ -11,8 +11,9 @@ interfeysdan iborat.
 - **Studio (muharrir)** — visual va Markdown rejimlari, yonma-yon jonli ko'rish (chap va o'ng
   panel birga sinxron aylanadi), avtosaqlash, versiyalar tarixi, tahririy izohlar,
   HTML / MD eksport, chop etish.
-- **Kod** — alohida VS Code uslubidagi bo'lim: fayl paneli, tablar, sintaksis ranglari, live
-  preview. HTML, CSS, JS, TS, JSX, JSON, Markdown, Python, C#, Java, C/C++, SQL, XML va SVG
+- **Kod** — alohida VS Code uslubidagi bo'lim: papkalar daraxti (papka yaratish, ichida fayl
+  ochish, papkani o'chirish), fayl paneli, tablar, topish va almashtirish (`Ctrl + F`), sintaksis
+  ranglari, live preview. HTML, CSS, JS, TS, JSX, JSON, Markdown, Python, C#, Java, C/C++, SQL, XML va SVG
   fayllari. HTML sahifa uchun live preview CSS/JS fayllarini o'zi ulaydi, har o'zgarishda
   yangilanadi; ekran kengligi (to'liq / planshet / telefon), xatolar paneli va "Brauzerda
   ochish" bor. Fayllar alohida `%LOCALAPPDATA%\MyStudio\code-workspace` papkasida saqlanadi va

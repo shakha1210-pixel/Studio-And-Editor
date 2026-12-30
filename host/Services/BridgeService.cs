@@ -357,6 +357,15 @@ public sealed class BridgeService
                     GetString(payload, "name") ?? "",
                     GetString(payload, "newName") ?? "");
 
+            case "code:listFolders":
+                return _code.ListFolders();
+
+            case "code:createFolder":
+                return _code.CreateFolder(GetString(payload, "folder") ?? "");
+
+            case "code:deleteFolder":
+                return _code.DeleteFolder(GetString(payload, "folder") ?? "");
+
             case "code:importFiles":
                 return await _window.Dispatcher.InvokeAsync<object?>(() =>
                 {

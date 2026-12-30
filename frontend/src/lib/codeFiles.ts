@@ -18,17 +18,49 @@ export function isAllowedCodeName(name: string): boolean {
   return CODE_EXTENSIONS.includes(extOf(name));
 }
 
+function validatePathParts(raw: string): string | null {
+  const clean = raw.trim().replace(/\\/g, '/');
+  if (!clean) return 'Nomni yozing.';
+  if (clean.length > 200) return 'Nom juda uzun.';
+  const parts = clean.split('/');
+  if (parts.length > 8) return 'Papkalar juda chuqur joylashgan.';
+  for (const part of parts) {
+    if (!part) return 'Nom bo\u2018sh bo\u2018lmasligi kerak.';
+    if (part.length > 60) return 'Nom juda uzun.';
+    if (/[:*?"<>|]/.test(part)) return 'Nomda : * ? " < > | belgilarini ishlatmang.';
+    if (part.startsWith('.') || part.endsWith('.')) return 'Nom nuqta bilan boshlanmaydi yoki tugamaydi.';
+  }
+  return null;
+}
+
 /** Returns an Uzbek error message, or null when the name is valid. */
 export function validateCodeFileName(raw: string): string | null {
-  const name = raw.trim();
-  if (!name) return 'Fayl nomini yozing.';
-  if (name.length > 120) return 'Fayl nomi juda uzun.';
-  if (/[\\/:*?"<>|]/.test(name)) return 'Nomda \\ / : * ? " < > | belgilarini ishlatmang.';
-  if (name.startsWith('.') || name.endsWith('.')) return 'Nom nuqta bilan boshlanmaydi yoki tugamaydi.';
-  const ext = extOf(name);
+  const name = raw.trim().replace(/\\/g, '/');
+  const pathError = validatePathParts(name);
+  if (pathError) return pathError === 'Nomni yozing.' ? 'Fayl nomini yozing.' : pathError;
+  const base = baseNameOf(name);
+  const ext = extOf(base);
   if (!ext) return "Kengaytmani qo'shing, masalan: sahifa.html";
   if (!CODE_EXTENSIONS.includes(ext)) return `.${ext} turi qo'llab-quvvatlanmaydi.`;
   return null;
+}
+
+/** Folder path check. Returns an Uzbek error message, or null when valid. */
+export function validateFolderName(raw: string): string | null {
+  const name = raw.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  const pathError = validatePathParts(name);
+  if (pathError) return pathError === 'Nomni yozing.' ? 'Papka nomini yozing.' : pathError;
+  return null;
+}
+
+export function baseNameOf(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash < 0 ? path : path.slice(slash + 1);
+}
+
+export function parentOf(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash < 0 ? '' : path.slice(0, slash);
 }
 
 /** Small starter content for a newly created file. */

@@ -35,11 +35,36 @@ public sealed class CodeService
 
     public List<CodeFileInfo> ListFiles()
     {
-        return Directory.GetFiles(_workspaceDir)
-            .Where(path => !Path.GetFileName(path).StartsWith('.'))
-            .Select(path => CreateInfo(new FileInfo(path)))
+        return EnumerateFiles(_workspaceDir)
+            .Select(path => CreateInfo(new FileInfo(path), RelativeOf(path)))
             .OrderBy(info => info.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    public List<string> ListFolders()
+    {
+        return EnumerateFolders(_workspaceDir)
+            .Select(RelativeOf)
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public List<string> CreateFolder(string folder)
+    {
+        string path = ResolveFolder(folder, mustExist: false);
+        if (Directory.Exists(path))
+        {
+            throw new InvalidOperationException("Bunday papka allaqachon mavjud.");
+        }
+        Directory.CreateDirectory(path);
+        return ListFolders();
+    }
+
+    public List<CodeFileInfo> DeleteFolder(string folder)
+    {
+        string path = ResolveFolder(folder, mustExist: true);
+        Directory.Delete(path, recursive: true);
+        return ListFiles();
     }
 
     public string ReadFile(string name)
@@ -52,7 +77,7 @@ public sealed class CodeService
     {
         string path = ResolveFile(name, mustExist: true);
         File.WriteAllText(path, content ?? string.Empty, new UTF8Encoding(false));
-        return CreateInfo(new FileInfo(path));
+        return CreateInfo(new FileInfo(path), RelativeOf(path));
     }
 
     public CodeFileInfo CreateFile(string name, string? content)
@@ -62,8 +87,10 @@ public sealed class CodeService
         {
             throw new InvalidOperationException("Bunday fayl allaqachon mavjud.");
         }
+        string? parent = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
         File.WriteAllText(path, content ?? string.Empty, new UTF8Encoding(false));
-        return CreateInfo(new FileInfo(path));
+        return CreateInfo(new FileInfo(path), RelativeOf(path));
     }
 
     public List<CodeFileInfo> DeleteFile(string name)
@@ -85,6 +112,8 @@ public sealed class CodeService
         {
             throw new InvalidOperationException("Bu nom band. Boshqa nom tanlang.");
         }
+        string? parent = Path.GetDirectoryName(target);
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
         File.Move(path, target);
         return ListFiles();
     }
@@ -132,31 +161,15 @@ public sealed class CodeService
 
     private string ResolveFile(string name, bool mustExist)
     {
-        string clean = (name ?? string.Empty).Trim();
-        if (string.IsNullOrEmpty(clean) || clean.Length > 120)
-        {
-            throw new ArgumentException("Fayl nomi bo'sh bo'lmasligi kerak.");
-        }
-        if (clean.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || clean.Contains('/') || clean.Contains('\\'))
-        {
-            throw new ArgumentException("Fayl nomida taqiqlangan belgilar bor.");
-        }
-        if (clean.StartsWith('.') || clean.EndsWith('.'))
-        {
-            throw new ArgumentException("Fayl nomi nuqta bilan boshlanmaydi yoki tugamaydi.");
-        }
-        string ext = Path.GetExtension(clean);
+        string[] parts = SplitPath(name, "Fayl nomi bo'sh bo'lmasligi kerak.");
+        string clean = string.Join('/', parts);
+        string ext = Path.GetExtension(parts[^1]);
         if (string.IsNullOrEmpty(ext) || !AllowedExtensions.Contains(ext))
         {
             throw new ArgumentException("Bu fayl turi qo'llab-quvvatlanmaydi.");
         }
 
-        string root = Path.GetFullPath(_workspaceDir) + Path.DirectorySeparatorChar;
-        string path = Path.GetFullPath(Path.Combine(_workspaceDir, clean));
-        if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException("Fayl nomi noto'g'ri.");
-        }
+        string path = ResolveUnderRoot(parts);
         if (mustExist && !File.Exists(path))
         {
             throw new FileNotFoundException("Fayl topilmadi.", clean);
@@ -164,11 +177,99 @@ public sealed class CodeService
         return path;
     }
 
-    private static CodeFileInfo CreateInfo(FileInfo info)
+    private string ResolveFolder(string folder, bool mustExist)
+    {
+        string[] parts = SplitPath(folder, "Papka nomi bo'sh bo'lmasligi kerak.");
+        string path = ResolveUnderRoot(parts);
+        if (mustExist && !Directory.Exists(path))
+        {
+            throw new DirectoryNotFoundException("Papka topilmadi.");
+        }
+        return path;
+    }
+
+    private static string[] SplitPath(string? raw, string emptyMessage)
+    {
+        string clean = (raw ?? string.Empty).Trim().Replace('\\', '/');
+        if (string.IsNullOrEmpty(clean))
+        {
+            throw new ArgumentException(emptyMessage);
+        }
+        if (clean.Length > 200)
+        {
+            throw new ArgumentException("Nom juda uzun.");
+        }
+        string[] parts = clean.Split('/');
+        if (parts.Length > 8)
+        {
+            throw new ArgumentException("Papkalar juda chuqur joylashgan.");
+        }
+        foreach (string part in parts)
+        {
+            if (string.IsNullOrEmpty(part))
+            {
+                throw new ArgumentException("Nom bo'sh bo'lmasligi kerak.");
+            }
+            if (part.Length > 60)
+            {
+                throw new ArgumentException("Nom juda uzun.");
+            }
+            if (part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                throw new ArgumentException("Nomda taqiqlangan belgilar bor.");
+            }
+            if (part.StartsWith('.') || part.EndsWith('.'))
+            {
+                throw new ArgumentException("Nom nuqta bilan boshlanmaydi yoki tugamaydi.");
+            }
+        }
+        return parts;
+    }
+
+    private string ResolveUnderRoot(string[] parts)
+    {
+        string root = Path.GetFullPath(_workspaceDir) + Path.DirectorySeparatorChar;
+        string path = Path.GetFullPath(Path.Combine(new[] { _workspaceDir }.Concat(parts).ToArray()));
+        if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Nom noto'g'ri.");
+        }
+        return path;
+    }
+
+    private string RelativeOf(string fullPath)
+    {
+        return Path.GetRelativePath(_workspaceDir, fullPath).Replace('\\', '/');
+    }
+
+    private static IEnumerable<string> EnumerateFiles(string dir)
+    {
+        foreach (string file in Directory.GetFiles(dir))
+        {
+            if (!Path.GetFileName(file).StartsWith('.')) yield return file;
+        }
+        foreach (string sub in Directory.GetDirectories(dir))
+        {
+            if (Path.GetFileName(sub).StartsWith('.')) continue;
+            foreach (string file in EnumerateFiles(sub)) yield return file;
+        }
+    }
+
+    private static IEnumerable<string> EnumerateFolders(string dir)
+    {
+        foreach (string sub in Directory.GetDirectories(dir))
+        {
+            if (Path.GetFileName(sub).StartsWith('.')) continue;
+            yield return sub;
+            foreach (string child in EnumerateFolders(sub)) yield return child;
+        }
+    }
+
+    private static CodeFileInfo CreateInfo(FileInfo info, string relativeName)
     {
         return new CodeFileInfo
         {
-            Name = info.Name,
+            Name = relativeName,
             Size = info.Length,
             UpdatedAt = info.LastWriteTimeUtc.ToString("O", CultureInfo.InvariantCulture)
         };
@@ -176,7 +277,7 @@ public sealed class CodeService
 
     private void SeedStarterFiles()
     {
-        if (Directory.GetFiles(_workspaceDir).Length > 0) return;
+        if (EnumerateFiles(_workspaceDir).Any()) return;
 
         File.WriteAllText(Path.Combine(_workspaceDir, "index.html"), """
             <!doctype html>

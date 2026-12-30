@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Braces,
@@ -12,6 +12,9 @@ import {
   FileJson,
   FilePlus2,
   FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   Hash,
   Loader2,
   Monitor,
@@ -34,13 +37,16 @@ import {
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import {
+  baseNameOf,
   extOf,
   formatBytes,
   starterContentFor,
-  validateCodeFileName
+  validateCodeFileName,
+  validateFolderName
 } from '../lib/codeFiles';
 import { detectLanguage, languageLabel } from '../lib/codeLangs';
 import { findMatches } from '../lib/codeSearch';
+import { buildCodeTree, type CodeTreeNode } from '../lib/codeTree';
 import { buildLivePreview, type LivePreviewResult } from '../lib/livePreview';
 import { useDialog } from '../lib/useDialog';
 import { CodeEditor, type CodeEditorHandle, type CursorInfo } from './CodeEditor';
@@ -48,7 +54,10 @@ import type { CodeFileInfo, ThemeMode } from '../types/book';
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 type DeviceWidth = 'desktop' | 'tablet' | 'mobile';
-type DialogState = { mode: 'new' | 'rename' | 'delete'; target?: string } | null;
+type DialogState = {
+  mode: 'new' | 'rename' | 'delete' | 'new-folder' | 'delete-folder';
+  target?: string;
+} | null;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Xatolik yuz berdi';
@@ -74,6 +83,8 @@ interface CodeViewProps {
 
 export function CodeView({ theme, zenMode }: CodeViewProps) {
   const [fileList, setFileList] = useState<CodeFileInfo[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [files, setFiles] = useState<Record<string, string>>({});
   const [activeFile, setActiveFile] = useState<string | null>(null);
   const [tabs, setTabs] = useState<string[]>([]);
@@ -174,6 +185,12 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
         const list = await bridge.listCodeFiles();
         if (!mounted) return;
         setFileList(list);
+        try {
+          const folderList = await bridge.listCodeFolders();
+          if (mounted) setFolders(folderList);
+        } catch {
+          // Folder listing is optional; the tree still builds from file paths.
+        }
         const first =
           list.find((f) => f.name.toLowerCase() === 'index.html') ??
           list.find((f) => ['html', 'htm'].includes(extOf(f.name))) ??
@@ -393,7 +410,10 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
     }
   };
 
-  const openDialog = (mode: 'new' | 'rename' | 'delete', target?: string) => {
+  const openDialog = (
+    mode: 'new' | 'rename' | 'delete' | 'new-folder' | 'delete-folder',
+    target?: string
+  ) => {
     setDialog({ mode, target });
     setDialogValue(mode === 'rename' && target ? target : '');
     setDialogError(null);
@@ -444,32 +464,119 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
       return;
     }
 
-    const raw = dialogValue.trim();
-    const validation = validateCodeFileName(raw);
-    if (validation) {
-      setDialogError(validation);
+    if (dialog.mode === 'delete-folder') {
+      const folder = dialog.target;
+      if (!folder) return;
+      try {
+        const list = await bridge.deleteCodeFolder(folder);
+        const prefix = folder + '/';
+        setFileList(list);
+        setFolders((prev) => prev.filter((f) => f !== folder && !f.startsWith(prefix)));
+        const nextFiles = { ...filesRef.current };
+        for (const key of Object.keys(nextFiles)) {
+          if (key.startsWith(prefix)) delete nextFiles[key];
+        }
+        filesRef.current = nextFiles;
+        setFiles(nextFiles);
+        const nextDirty = new Set(Array.from(dirtyRef.current).filter((key) => !key.startsWith(prefix)));
+        dirtyRef.current = nextDirty;
+        setDirty(nextDirty);
+        const timers = saveTimersRef.current;
+        for (const key of Object.keys(timers)) {
+          if (key.startsWith(prefix)) {
+            window.clearTimeout(timers[key]);
+            delete timers[key];
+          }
+        }
+        const remaining = tabsRef.current.filter((t) => !t.startsWith(prefix));
+        tabsRef.current = remaining;
+        setTabs(remaining);
+        if (activeNameRef.current?.startsWith(prefix)) {
+          const next = remaining[remaining.length - 1] ?? null;
+          activeNameRef.current = next;
+          setActiveFile(next);
+        }
+        closeDialog();
+        showNotice(`${folder} papkasi o‘chirildi`);
+      } catch (err) {
+        setDialogError(errorMessage(err));
+      }
+      return;
+    }
+
+    const raw = dialogValue.trim().replace(/\\/g, '/');
+
+    if (dialog.mode === 'new-folder') {
+      const parent = dialog.target ?? '';
+      const folderPath = parent ? `${parent}/${raw.replace(/^\/+|\/+$/g, '')}` : raw.replace(/^\/+|\/+$/g, '');
+      const validation = validateFolderName(folderPath);
+      if (validation) {
+        setDialogError(validation);
+        return;
+      }
+      if (folders.some((f) => f.toLowerCase() === folderPath.toLowerCase())) {
+        setDialogError('Bunday papka allaqachon mavjud.');
+        return;
+      }
+      try {
+        const list = await bridge.createCodeFolder(folderPath);
+        setFolders(list);
+        setCollapsed((prev) => {
+          if (!prev.has(folderPath) && !prev.has(parent)) return prev;
+          const next = new Set(prev);
+          next.delete(folderPath);
+          next.delete(parent);
+          return next;
+        });
+        closeDialog();
+        showNotice(`${folderPath} papkasi yaratildi`);
+      } catch (err) {
+        setDialogError(errorMessage(err));
+      }
       return;
     }
 
     if (dialog.mode === 'new') {
-      if (fileList.some((f) => f.name.toLowerCase() === raw.toLowerCase())) {
+      const folder = dialog.target ?? '';
+      const fullName = folder ? `${folder}/${raw}` : raw;
+      const validation = validateCodeFileName(fullName);
+      if (validation) {
+        setDialogError(validation);
+        return;
+      }
+      if (fileList.some((f) => f.name.toLowerCase() === fullName.toLowerCase())) {
         setDialogError('Bunday fayl allaqachon mavjud.');
         return;
       }
       try {
-        const content = starterContentFor(raw);
-        const info = await bridge.createCodeFile(raw, content);
+        const content = starterContentFor(fullName);
+        const info = await bridge.createCodeFile(fullName, content);
         setFileList((prev) => [...prev, info].sort((a, b) => a.name.localeCompare(b.name)));
-        filesRef.current = { ...filesRef.current, [raw]: content };
-        setFiles((prev) => ({ ...prev, [raw]: content }));
-        setTabs((prev) => (prev.includes(raw) ? prev : [...prev, raw]));
-        activeNameRef.current = raw;
-        setActiveFile(raw);
+        if (folder) {
+          setFolders((prev) => (prev.includes(folder) ? prev : [...prev, folder]));
+          setCollapsed((prev) => {
+            if (!prev.has(folder)) return prev;
+            const next = new Set(prev);
+            next.delete(folder);
+            return next;
+          });
+        }
+        filesRef.current = { ...filesRef.current, [fullName]: content };
+        setFiles((prev) => ({ ...prev, [fullName]: content }));
+        setTabs((prev) => (prev.includes(fullName) ? prev : [...prev, fullName]));
+        activeNameRef.current = fullName;
+        setActiveFile(fullName);
         closeDialog();
-        showNotice(`${raw} yaratildi`);
+        showNotice(`${fullName} yaratildi`);
       } catch (err) {
         setDialogError(errorMessage(err));
       }
+      return;
+    }
+
+    const validation = validateCodeFileName(raw);
+    if (validation) {
+      setDialogError(validation);
       return;
     }
 
@@ -545,8 +652,106 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
   };
 
   const language = activeFile ? detectLanguage(activeFile) : 'text';
-  const visibleFiles = fileList.filter((f) => f.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const trimmedFilter = filter.trim().toLowerCase();
+  const visibleFiles = fileList.filter((f) => f.name.toLowerCase().includes(trimmedFilter));
+  const codeTree = useMemo(() => buildCodeTree(fileList, folders), [fileList, folders]);
   const dirtyActive = activeFile ? dirty.has(activeFile) : false;
+  const toggleFolder = (path: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const renderFileRow = (f: CodeFileInfo, depth: number): ReactNode => {
+    const active = f.name === activeFile;
+    return (
+      <div key={f.name} role="listitem" className={`code-file-row ${active ? 'active' : ''}`}>
+        <button
+          type="button"
+          className="code-file-open"
+          style={{ paddingLeft: 9 + depth * 14 }}
+          onClick={() => void openFile(f.name)}
+          title={f.name}
+        >
+          <FileIcon name={f.name} />
+          <span className="code-file-name">{baseNameOf(f.name)}</span>
+          {dirty.has(f.name) && <span className="code-dirty-dot" aria-label="Saqlanmagan" />}
+        </button>
+        <div className="code-file-acts">
+          <button
+            type="button"
+            className="code-file-act"
+            onClick={() => openDialog('rename', f.name)}
+            title="Nomini o'zgartirish"
+            aria-label={`${f.name} nomini o'zgartirish`}
+          >
+            <Pencil size={12} />
+          </button>
+          <button
+            type="button"
+            className="code-file-act danger"
+            onClick={() => openDialog('delete', f.name)}
+            title="O'chirish"
+            aria-label={`${f.name} faylini o'chirish`}
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderTreeNodes = (nodes: CodeTreeNode[]): ReactNode =>
+    nodes.map((node) => {
+      if (node.kind === 'file') return renderFileRow(node.info, node.depth);
+      const isCollapsed = collapsed.has(node.path);
+      return (
+        <div key={`dir:${node.path}`} className="code-tree-group">
+          <div className="code-folder-row" style={{ paddingLeft: 4 + node.depth * 14 }}>
+            <button
+              type="button"
+              className="code-folder-toggle"
+              onClick={() => toggleFolder(node.path)}
+              title={isCollapsed ? `${node.path} papkasini ochish` : `${node.path} papkasini yopish`}
+              aria-expanded={!isCollapsed}
+            >
+              {isCollapsed ? <ChevronRight size={13} className="code-folder-chevron" /> : <ChevronDown size={13} className="code-folder-chevron" />}
+              {isCollapsed ? (
+                <Folder size={14} className="f-ico f-folder" />
+              ) : (
+                <FolderOpen size={14} className="f-ico f-folder" />
+              )}
+              <span className="code-file-name">{node.name}</span>
+            </button>
+            <div className="code-file-acts">
+              <button
+                type="button"
+                className="code-file-act"
+                onClick={() => openDialog('new', node.path)}
+                title="Papkada yangi fayl"
+                aria-label={`${node.path} papkasida yangi fayl`}
+              >
+                <FilePlus2 size={12} />
+              </button>
+              <button
+                type="button"
+                className="code-file-act danger"
+                onClick={() => openDialog('delete-folder', node.path)}
+                title="Papkani o'chirish"
+                aria-label={`${node.path} papkasini o'chirish`}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          </div>
+          {!isCollapsed && node.children.length > 0 && renderTreeNodes(node.children)}
+        </div>
+      );
+    });
+
   const savedLabel = saveState === 'error'
     ? 'Saqlash xatosi'
     : dirtyActive
@@ -577,6 +782,15 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
               <button
                 type="button"
                 className="code-icon-btn"
+                onClick={() => openDialog('new-folder')}
+                title="Yangi papka"
+                aria-label="Yangi papka"
+              >
+                <FolderPlus size={15} />
+              </button>
+              <button
+                type="button"
+                className="code-icon-btn"
                 onClick={() => openDialog('new')}
                 title="Yangi fayl"
                 aria-label="Yangi fayl"
@@ -601,43 +815,7 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
             )}
           </div>
           <div className="code-file-list" role="list">
-            {visibleFiles.map((f) => {
-              const active = f.name === activeFile;
-              return (
-                <div key={f.name} role="listitem" className={`code-file-row ${active ? 'active' : ''}`}>
-                  <button
-                    type="button"
-                    className="code-file-open"
-                    onClick={() => void openFile(f.name)}
-                    title={f.name}
-                  >
-                    <FileIcon name={f.name} />
-                    <span className="code-file-name">{f.name}</span>
-                    {dirty.has(f.name) && <span className="code-dirty-dot" aria-label="Saqlanmagan" />}
-                  </button>
-                  <div className="code-file-acts">
-                    <button
-                      type="button"
-                      className="code-file-act"
-                      onClick={() => openDialog('rename', f.name)}
-                      title="Nomini o'zgartirish"
-                      aria-label={`${f.name} nomini o'zgartirish`}
-                    >
-                      <Pencil size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      className="code-file-act danger"
-                      onClick={() => openDialog('delete', f.name)}
-                      title="O'chirish"
-                      aria-label={`${f.name} faylini o'chirish`}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            {trimmedFilter ? visibleFiles.map((f) => renderFileRow(f, 0)) : renderTreeNodes(codeTree)}
             {fileList.length > 0 && visibleFiles.length === 0 && (
               <p className="code-side-empty">«{filter}» bo‘yicha fayl topilmadi.</p>
             )}
@@ -1072,21 +1250,38 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
             <header className="code-dialog-head">
               <h2 id="code-dialog-title">
                 {dialog.mode === 'new'
-                  ? 'Yangi fayl'
-                  : dialog.mode === 'rename'
-                    ? 'Nomini o‘zgartirish'
-                    : 'Faylni o‘chirish'}
+                  ? dialog.target
+                    ? `Yangi fayl — ${dialog.target}`
+                    : 'Yangi fayl'
+                  : dialog.mode === 'new-folder'
+                    ? dialog.target
+                      ? `Yangi papka — ${dialog.target}`
+                      : 'Yangi papka'
+                    : dialog.mode === 'rename'
+                      ? 'Nomini o‘zgartirish'
+                      : dialog.mode === 'delete-folder'
+                        ? 'Papkani o‘chirish'
+                        : 'Faylni o‘chirish'}
               </h2>
               <button type="button" className="icon-btn" onClick={closeDialog} aria-label="Yopish">
                 <X size={15} />
               </button>
             </header>
 
-            {dialog.mode === 'delete' ? (
+            {dialog.mode === 'delete' || dialog.mode === 'delete-folder' ? (
               <div className="code-dialog-body">
                 <p>
-                  <strong>{dialog.target}</strong> fayli ish maydonidan o‘chiriladi. Bu amalni ortga
-                  qaytarib bo‘lmaydi.
+                  {dialog.mode === 'delete-folder' ? (
+                    <>
+                      <strong>{dialog.target}</strong> papkasi va ichidagi barcha fayllar ish
+                      maydonidan o‘chiriladi. Bu amalni ortga qaytarib bo‘lmaydi.
+                    </>
+                  ) : (
+                    <>
+                      <strong>{dialog.target}</strong> fayli ish maydonidan o‘chiriladi. Bu amalni
+                      ortga qaytarib bo‘lmaydi.
+                    </>
+                  )}
                 </p>
                 {dialogError && <p className="code-dialog-error">{dialogError}</p>}
                 <div className="code-dialog-actions">
@@ -1112,7 +1307,11 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
                 }}
               >
                 <label htmlFor="code-dialog-input">
-                  {dialog.mode === 'new' ? 'Fayl nomi va turi' : 'Yangi nom'}
+                  {dialog.mode === 'new'
+                    ? 'Fayl nomi va turi'
+                    : dialog.mode === 'new-folder'
+                      ? 'Papka nomi'
+                      : 'Yangi nom (papka bilan birga ham bo‘ladi)'}
                 </label>
                 <input
                   id="code-dialog-input"
@@ -1122,13 +1321,23 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
                     setDialogValue(event.target.value);
                     setDialogError(null);
                   }}
-                  placeholder="masalan: sahifa.html"
+                  placeholder={
+                    dialog.mode === 'new-folder'
+                      ? 'masalan: assets'
+                      : dialog.mode === 'new' && dialog.target
+                        ? `masalan: yangi.html (${dialog.target} ichida)`
+                        : dialog.mode === 'new'
+                          ? 'masalan: sahifa.html yoki papka/sahifa.html'
+                          : 'masalan: app.js yoki src/app.js'
+                  }
                   spellCheck={false}
                   autoComplete="off"
                   data-autofocus
                 />
                 <p className="code-dialog-hint">
-                  Turlar: .html, .css, .js, .ts, .jsx, .tsx, .json, .md, .py, .cs, .sql, .xml, .svg, .txt
+                  {dialog.mode === 'new-folder'
+                    ? 'Papka ichida papka ham yaratish mumkin: masalan: assets/icons'
+                    : 'Turlar: .html, .css, .js, .ts, .jsx, .tsx, .json, .md, .py, .cs, .sql, .xml, .svg, .txt'}
                 </p>
                 {dialogError && <p className="code-dialog-error" role="alert">{dialogError}</p>}
                 <div className="code-dialog-actions">
@@ -1139,6 +1348,10 @@ export function CodeView({ theme, zenMode }: CodeViewProps) {
                     {dialog.mode === 'new' ? (
                       <>
                         <FilePlus2 size={14} /> Yaratish
+                      </>
+                    ) : dialog.mode === 'new-folder' ? (
+                      <>
+                        <FolderPlus size={14} /> Yaratish
                       </>
                     ) : (
                       <>
